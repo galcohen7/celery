@@ -1456,31 +1456,47 @@ $("openExp").addEventListener("click",()=>openExpense());
   if(e.key==="Enter"){e.preventDefault();$("expSave").click();}
 }));
 
-/* ---------- גיבוי / שחזור ---------- */
-$("exportBtn").addEventListener("click",()=>{
-  if(!entries.length){toast("אין נתונים לגיבוי");return;}
-  const blob=new Blob([JSON.stringify(entries,null,2)],{type:"application/json"});
-  const a=document.createElement("a");
-  a.href=URL.createObjectURL(blob);
-  a.download="salary-backup-"+new Date().toISOString().slice(0,10)+".json";
-  a.click(); URL.revokeObjectURL(a.href);
-  toast("הגיבוי נשמר");
+/* ---------- גיבוי / שחזור ----------
+   הגיבוי נבנה בשרת (GET /api/backup) וכולל את כל הנתונים: מקומות עבודה,
+   ימים, הוצאות, פרופיל מס, תלושים ושורות עו״ש. השחזור מחליף את הכל
+   בטרנזקציה אחת בשרת.
+   קובץ בפורמט הישן (מערך של ימי עבודה בלבד) עדיין נתמך, ומשוחזר כמו
+   קודם: הימים מתווספים למקום העבודה הפעיל בלי למחוק דבר. */
+$("exportBtn").addEventListener("click",async()=>{
+  try{
+    const backup=await api("/backup");
+    const blob=new Blob([JSON.stringify(backup,null,2)],{type:"application/json"});
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(blob);
+    a.download="celery-backup-"+new Date().toISOString().slice(0,10)+".json";
+    a.click(); URL.revokeObjectURL(a.href);
+    toast("הגיבוי נשמר");
+  }catch(err){ if(err.message!=="unauthorized") toast("הגיבוי נכשל: "+err.message); }
 });
 $("importBtn").addEventListener("click",()=>$("importFile").click());
+async function restoreLegacy(arr){
+  const jobs=[];
+  for(const x of arr){ if(x&&x.date)
+    jobs.push(upsertDay({date:x.date,start:x.start||defaults().start,end:x.end||defaults().end,salary:Number(x.salary)||0})); }
+  await Promise.all(jobs);
+}
 $("importFile").addEventListener("change",e=>{
   const f=e.target.files[0]; if(!f) return;
   const rd=new FileReader();
-  rd.onload=async()=>{
-    try{
-      const arr=JSON.parse(rd.result);
-      if(!Array.isArray(arr)) throw 0;
-      const jobs=[];
-      for(const x of arr){ if(x&&x.date)
-        jobs.push(upsertDay({date:x.date,start:x.start||defaults().start,end:x.end||defaults().end,salary:Number(x.salary)||0})); }
-      await Promise.all(jobs); await fetchEntries();
-      render(); toast("השחזור הושלם");
-    }catch(err){ toast("קובץ גיבוי לא תקין או שגיאת שרת"); }
-    finally{ e.target.value=""; }
+  rd.onload=()=>{
+    let data;
+    try{ data=JSON.parse(rd.result); }
+    catch{ toast("הקובץ אינו JSON תקין"); e.target.value=""; return; }
+    e.target.value="";
+    const done=async(fn)=>{
+      try{ await fn(); await loadAllData(); render(); toast("השחזור הושלם"); }
+      catch(err){ if(err.message!=="unauthorized") toast(err.message||"השחזור נכשל"); }
+    };
+    if(Array.isArray(data)){ done(()=>restoreLegacy(data)); return; }
+    // השחזור המלא מוחק את כל הנתונים הנוכחיים — לכן אישור מפורש קודם
+    askConfirm("שחזור מגיבוי",
+      "השחזור יחליף את כל הנתונים הנוכחיים בחשבון (ימי עבודה, הוצאות, מקומות עבודה, תלושים ופרופיל מס) בתוכן הקובץ. לא ניתן לבטל את הפעולה. להמשיך?",
+      ()=>done(()=>api("/backup/restore",{method:"POST",body:JSON.stringify(data)})));
   };
   rd.readAsText(f);
 });
