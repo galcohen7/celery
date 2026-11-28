@@ -1,212 +1,184 @@
 # Celery 🥬
 
-**יומן שכר ומעקב הוצאות אישי.** מסמנים ימי עבודה בלוח שנה והשכר מחושב אוטומטית לפי תנאי מקום העבודה; רושמים הוצאות והן מסווגות לבד; מעלים תלוש שכר או דוח עו״ש ו-AI מצליב אותם מול מה שרשמת.
+[![CI](https://github.com/galcohen7/celery/actions/workflows/ci.yml/badge.svg)](https://github.com/galcohen7/celery/actions/workflows/ci.yml)
+![Node](https://img.shields.io/badge/node-%3E%3D20-339933?logo=node.js&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Prisma-4169E1?logo=postgresql&logoColor=white)
+![Claude API](https://img.shields.io/badge/AI-Claude%20API-D97757)
 
-השם — משחק מילים על *salary*.
+**A personal salary journal and expense tracker.** Mark the days you worked on a calendar and your pay is calculated from your employer's actual pay rules. Log expenses and they categorize themselves. Upload a payslip or a bank statement, and an LLM reads it while deterministic code checks it against what you logged.
+
+**Live:** [celery-app-g0w2.onrender.com](https://celery-app-g0w2.onrender.com). It's on Render's free tier, so the first request after idle takes 30–60 s to wake up.
+
+> The UI is in Hebrew and the payroll and tax rules are Israeli. [עברית ←](README.he.md)
+
+The name is a pun: *celery* ↔ *salary*.
 
 ---
 
-## מה יש באפליקציה
+## Architecture
 
-| אזור | מה עושים בו |
+```mermaid
+flowchart LR
+    B["Browser<br/>single-file client"] -- "REST + JWT" --> S
+
+    subgraph S["Express API (Render)"]
+        direction TB
+        M["security middleware<br/>helmet · CSP · rate limit · zod"] --> R["routes → controllers"]
+        R --> SV["services<br/>salary · tax · reconcile · backup"]
+        R --> AI["ai/client<br/>single Claude API wrapper"]
+    end
+
+    SV -- Prisma --> DB[("Neon<br/>serverless Postgres")]
+    AI -- "structured output<br/>(JSON schema)" --> C["Claude API"]
+```
+
+A classic MVC backend: `routes` map URLs, `controllers` handle HTTP, and `services` hold the business logic as plain, testable functions. The client is served from the same origin as the API, so no CORS is needed in production.
+
+---
+
+## Engineering highlights
+
+**"The AI extracts, the code compares."** The LLM has exactly one job: read numbers off a document into a JSON schema that the API enforces. If a field is missing it comes back `null`, never a guess, and fields it can't read are listed explicitly. Every comparison against the journal (hours, gross pay, matching bank lines to expenses) is a pure function, so results are reproducible, unit-tested and free to rerun. Bank lines go through a deterministic matcher first (exact amount, ±3 days); only the leftovers would need a model.
+
+**Money is integers.** Amounts are stored in agorot (1/100 ₪) as `Int`, never as floats, so sums can't drift (`0.1 + 0.2 !== 0.3`).
+
+**One source of truth for pay.** The minute-by-minute pay engine (`services/salary.js`) is served unchanged to the browser at `/salary.js`. Client previews and server-side saves can't disagree. A regression test loads the served file in a VM and compares the two.
+
+**Privacy by design.** Payslips and bank statements contain ID and account numbers. Uploads go to `multer.memoryStorage()` and are analyzed in memory: no code path writes a raw document to disk or to the database. Only the numbers the user confirms are saved.
+
+**Atomic full backup.** `GET /api/backup` exports everything (jobs, work days, expenses, tax profile, payslips, bank lines) as versioned JSON. Database IDs are replaced by file-local refs. Restore validates the file with zod, including cross-references and uniqueness, then replaces the user's data inside a single transaction: either all of it lands, or nothing changes.
+
+**Safe schema changes.** Deploys run `prisma db push` without `--accept-data-loss`, so a schema change that would drop a column with data fails the build instead of deleting it.
+
+---
+
+## Security
+
+| Threat | Mitigation |
 |---|---|
-| **שכר** | לוח שנה מלא-מסך: לחיצה על יום מסמנת אותו כיום עבודה עם שעות ברירת המחדל, והשכר מחושב מיד. עריכת שעות או סכום ידני לכל יום. טבלה חודשית עם סיכומים. |
-| **מקומות עבודה** | כמה מקומות במקביל, לכל אחד תנאי שכר משלו: שעתי או חודשי, תעריף בסיס, שעות נוספות, סוף שבוע וחג — כל אחד באחוז מהבסיס או בסכום קבוע לשעה. |
-| **הוצאות** | הזנה בתיאור חופשי, הצעת קטגוריה אוטומטית, פילוח חודשי והשוואה לחודש הקודם. |
-| **מסמכים** | העלאת תלוש שכר או דוח עו״ש (PDF/תמונה). Claude מחלץ את הנתונים, והקוד מצליב אותם מול היומן או ההוצאות ומסמן פערים. **המסמך עצמו לא נשמר** — רק המספרים שאישרת. |
-| **מיסים** | פרופיל מס (נקודות זיכוי, פנסיה) ומנוע ניכויים לפי נתוני 2026 הרשמיים. |
-| **חופשה ומחלה** | יתרות לפי התלוש האחרון, או אומדן צבירה כשאין תלוש. |
-| **חשבון** | הרשמה באשף רב-שלבי, התחברות, איפוס סיסמה, סיור מודרך, גיבוי ושחזור לקובץ JSON. |
-
-## טכנולוגיות
-
-- **שרת:** Node.js 20+ · Express (MVC) · Prisma · JWT + bcrypt
-- **מסד:** PostgreSQL ב-[Neon](https://neon.tech) בענן · SQLite להרצה מקומית
-- **לקוח:** קובץ HTML יחיד (`public/index.html`) ללא שלב build, מוגש ע״י השרת
-- **AI:** Claude API (`@anthropic-ai/sdk`) לחילוץ נתונים ממסמכים
-- **פריסה:** Render (`render.yaml`)
+| XSS | Strict CSP: `script-src` allows only the SHA-256 hash of the app's own inline script (computed at startup, no `unsafe-inline`). Injected scripts don't run. |
+| Clickjacking | `frame-ancestors 'none'` |
+| Cross-site API calls | CORS denies all foreign origins by default; extra origins are allow-listed via `CORS_ORIGINS` |
+| Password guessing | Rate limits: login 10 per 15 min per IP; register 5/h; password reset 5 per 15 min |
+| AI cost abuse | Document analysis limited to 20/h **per user**, checked before the upload is even buffered |
+| Malformed input | zod schemas at the edge: wrong types return 400, not a 500 from deep inside Prisma. Unknown fields are stripped |
+| Stolen DB | Passwords hashed with bcrypt (cost 12, 72-byte cap enforced). Reset codes stored as SHA-256 hashes, single-use, 30 min TTL |
+| User enumeration | Password reset always returns the same response, whether or not the email exists |
+| IDOR | Every query is scoped by the authenticated `userId`; updates use `updateMany({ id, userId })` |
+| Vulnerable dependencies | CI fails on any high or critical `npm audit` finding in production deps |
 
 ---
 
-## הרצה מקומית
+## Tech stack
 
-לא צריך להתקין Postgres.
+| Layer | |
+|---|---|
+| Server | Node.js 20+, Express (MVC), Prisma ORM |
+| Database | PostgreSQL on [Neon](https://neon.tech) (cloud), SQLite (local dev) |
+| Auth | JWT (7-day), bcrypt |
+| Validation and security | zod, helmet, express-rate-limit |
+| AI | Claude API (`@anthropic-ai/sdk`) with structured JSON output |
+| Email | Brevo (password reset) |
+| Client | One HTML file, vanilla JS, no build step |
+| CI/CD | GitHub Actions (tests on Node 20 and 22, Prisma validate, `npm audit`); Render deploys `main` |
+| Tests | `node:test`, 88 tests, no database or network needed |
+
+---
+
+## Run locally
+
+No Postgres needed: the setup script derives a SQLite copy of the schema.
 
 ```bash
 npm install
-npm run setup:local   # פעם אחת: מסד SQLite מקומי + .env עם JWT_SECRET אקראי
+npm run setup:local   # once: local SQLite DB + .env with a random JWT_SECRET
 npm run dev           # http://localhost:4000
 ```
 
-מכאן והלאה מספיק `npm run dev`. השרת מגיש גם את הלקוח, אז פותחים את `http://localhost:4000` בדפדפן.
+To analyze documents, add `ANTHROPIC_API_KEY` to `.env`. Without it everything else still works, and `/api/documents` returns 503 with an explanation.
 
-`setup:local` גוזר עותק SQLite של הסכימה אל `prisma/.local/` ומריץ מולו, **בלי לגעת ב-`prisma/schema.prisma`** שנשאר PostgreSQL עבור הענן — כך אין סיכון לדחוף בטעות סכימת פיתוח.
-
-לניתוח מסמכים יש להוסיף ל-`.env` את `ANTHROPIC_API_KEY`. בלעדיו כל השאר עובד, ונתיבי `/api/documents` מחזירים 503 עם הסבר.
-
-> ⚠️ **המסד המקומי (`prisma/.local/dev.db`) לא מגובה בשום מקום** ונפרד לגמרי מהמסד בענן.
-> לפני כל פעולה עליו — **⭳ גיבוי לקובץ** מתוך האפליקציה. להעברת נתונים לענן: גיבוי כאן, **⭱ שחזור מקובץ** שם.
-> איפוס: מחיקת `prisma/.local/dev.db` והרצה חוזרת של `npm run setup:local` (מוחק הכל).
-
-### משתני סביבה
-
-| משתנה | חובה | תיאור |
+| Variable | Required | Purpose |
 |---|---|---|
-| `DATABASE_URL` | כן | מקומית `file:./dev.db` (נוצר ע״י `setup:local`). בענן — מחרוזת החיבור **הישירה** (לא pooled) של Neon, מוזנת ב-Render. |
-| `JWT_SECRET` | כן | מחרוזת אקראית ארוכה לחתימת טוקנים. |
-| `ANTHROPIC_API_KEY` | לא | נדרש רק לניתוח תלושים ודוחות עו״ש. |
-| `BREVO_API_KEY` | בייצור | מפתח API של [Brevo](https://brevo.com) לשליחת מייל איפוס סיסמה. |
-| `MAIL_FROM` | בייצור | כתובת השולח, מאומתת ב-Brevo (Senders). |
-| `APP_URL` | לא | כתובת האתר, לקישור "קביעת סיסמה חדשה" במייל. בלעדיו נשלח קוד בלבד. |
-| `PORT` | לא | ברירת מחדל 4000. |
-| `NODE_ENV` | לא | `development` מחזיר את קוד איפוס הסיסמה בתגובה; `production` לא. |
+| `DATABASE_URL` | yes | Locally `file:./dev.db`; in the cloud, Neon's **direct** (non-pooled) connection string |
+| `JWT_SECRET` | yes | Long random string for signing tokens |
+| `ANTHROPIC_API_KEY` | no | Needed only for payslip and statement analysis |
+| `BREVO_API_KEY`, `MAIL_FROM` | in production | Sending password-reset email |
+| `APP_URL` | no | Public URL, used for the reset link in the email |
+| `CORS_ORIGINS` | no | Comma-separated extra origins allowed to call the API. Empty means same-origin only |
+| `PORT` | no | Default 4000 |
+| `NODE_ENV` | no | `production` enables proxy trust, HTTPS upgrade, and hides the dev reset code |
 
-תבנית: `.env.example`. הקובץ `.env` מוחרג מ-git.
-
-## פריסה לענן
-
-מדריך מלא צעד-אחר-צעד: **[DEPLOY.md](DEPLOY.md)**. בקצרה: האפליקציה רצה ב-Render (תוכנית חינמית) והמסד ב-**Neon** (שכבה חינמית שלא פגה — ה-Postgres החינמי של Render נמחק אחרי 30 יום). ב-Render בוחרים **New → Blueprint** על ה-repo, ומזינים ידנית את `DATABASE_URL` של Neon ואת `ANTHROPIC_API_KEY`. הבנייה יוצרת את הטבלאות ב-`prisma db push`, וכל push ל-`main` פורס מחדש.
-
-השירות החינמי **נרדם אחרי ~15 דקות** ללא פעילות; הכניסה הבאה לוקחת 30–60 שניות.
-
-## מסד הנתונים והגיבוי
-
-```
-דפדפן ──► Render (celery-app, Node)  ──DATABASE_URL──►  Neon (Postgres)
-                                                         ↑ כאן הנתונים
-מחשב מקומי ──► prisma/.local/dev.db (SQLite)   ← נפרד לגמרי, לא מסונכרן עם הענן
-```
-
-- **איפה הנתונים:** בענן — ב-Neon בלבד. Render מריץ את הקוד ולא שומר נתונים; פריסה מחדש או מחיקת השירות ב-Render לא נוגעות במסד.
-- **למה Neon ולא Render:** ה-Postgres החינמי של Render פג אחרי 30 יום ונמחק. השכבה החינמית של Neon לא פגה. המחשוב שלה נרדם כשאין שימוש ומתעורר בבקשה הבאה — הנתונים לא נפגעים.
-- **שינויי סכימה:** כל פריסה מריצה `prisma db push`, שמעדכן את הטבלאות לפי `prisma/schema.prisma`. שינוי שמוחק עמודה או טבלה עם נתונים **ייכשל בבנייה** במקום למחוק — Prisma דורש לשם כך `--accept-data-loss` במפורש, ואסור להוסיף אותו ל-`render.yaml`. האתר הקיים ממשיך לרוץ על הגרסה הקודמת.
-- **גיבוי:** מסד שלא פג אינו גיבוי. **⭳ גיבוי לקובץ** באפליקציה מייצא את ימי העבודה ל-JSON — מומלץ מדי פעם, ולשמור את הקובץ מחוץ למחשב (למשל Google Drive). ⭱ שחזור מקובץ מחזיר אותו.
-  הגיבוי הזה מכסה **ימי עבודה בלבד** — לא הוצאות, תלושים ותנאי שכר. לגיבוי מלא: Neon ← **Branches** (עותק נקודתי של המסד), או `pg_dump` עם מחרוזת החיבור.
-- **מעבר מקומי ← ענן:** הנתונים לא עוברים לבד. גיבוי לקובץ באתר המקומי, הרשמה באתר החי, ושחזור מקובץ שם.
+Deployment walkthrough (Render + Neon): [DEPLOY.md](DEPLOY.md).
 
 ---
 
-## בדיקות
+## Tests
 
 ```bash
 npm test
 ```
 
-בדיקות יחידה (`node --test`) למנוע השכר, מנוע המס, הצלבת עו״ש, הכרעת חודש התלוש ואימות סיסמאות. אין תלות במסד או ברשת.
+They cover the pay engine, the tax engine, bank-statement reconciliation, payslip month resolution, password rules, backup export, validation and restore (against a recording fake transaction), and the security layer: the CSP hash matches the served script, foreign origins are denied, bad JSON returns 400, and the 11th login attempt returns 429.
 
-## מבנה הפרויקט
+---
+
+## API overview
+
+All routes are under `/api`. Everything except register, login and password reset requires `Authorization: Bearer <token>`. Errors are `{ "error": "..." }`.
+
+| Area | Endpoints |
+|---|---|
+| Auth `/auth` | `POST /register`, `POST /login`, `GET /me`, `POST /forgot-password`, `POST /reset-password` |
+| Jobs `/jobs` | `GET /`, `POST /`, `PUT /:id`, `POST /:id/activate`, `DELETE /:id` (archives if it has work days), `POST /preview` |
+| Work days `/workdays` | `GET /?jobId=`, `POST /` (upsert; the server computes pay unless `salary` is given), `DELETE /:date` |
+| Expenses `/expenses` | `GET /`, `POST /`, `PUT /:id`, `DELETE /:id`, `GET /categories`, `POST /suggest-category` |
+| Documents `/documents` | `GET /status`, `POST /payslip` (multipart), `POST /payslip/confirm`, `GET /payslips`, `POST /statement`, `POST /statement/confirm` |
+| Tax `/tax` | `GET\|PUT /profile`, `POST /calculate`, `GET /rates`, `GET /entitlements`, `POST /suggest-points` |
+| Leave `/leave` | `GET /balance` |
+| Backup `/backup` | `GET /` (full export), `POST /restore` (replaces all data, transactional) |
+
+The analysis endpoints return a **draft** only; nothing is saved until `confirm`.
+
+---
+
+## Project structure
 
 ```
-prisma/schema.prisma        מודל הנתונים
-public/
-  index.html                הלקוח (HTML + JS, ללא build)
-  celery-logo.svg
+prisma/schema.prisma          data model (User, Job, WorkDay, Expense, TaxProfile,
+                              PayslipAnalysis, StatementLine, PasswordResetToken)
+public/index.html             client (HTML + vanilla JS, no build)
 src/
-  app.js, server.js         אפליקציית Express ונקודת הכניסה
-  config/db.js              מופע Prisma
-  middleware/               אימות JWT, העלאת קבצים (בזיכרון בלבד, עד 20MB)
-  routes/  controllers/     שכבת ה-API
+  app.js, server.js           Express app and entry point
+  middleware/
+    auth.js                   JWT verification → req.userId
+    security.js               helmet + CSP hashes, CORS policy, rate limiters
+    validate.js               zod body validation
+    upload.js                 in-memory uploads, 20 MB cap
+  validation/schemas.js       request schemas
+  routes/  controllers/       HTTP layer
   services/
-    salary.js               מנוע חישוב השכר
-    leave.js                יתרות חופשה ומחלה
-    expenseCategory.js      סיווג הוצאות לפי מילות מפתח
-    reconcile.js            הצלבת עו״ש מול הוצאות (דטרמיניסטי)
-    payslipCompare.js       הצלבת תלוש מול היומן (דטרמיניסטי)
-    tax/                    מנוע מס + נתוני שיעורים וזכאויות לפי שנה (JSON)
-    ai/                     עטיפת Claude API וחילוץ תלוש / עו״ש
-scripts/
-  local-db.js               הכנת מסד SQLite מקומי (npm run setup:local)
-  backfill-jobs.js          מיגרציה: שיוך ימי עבודה ישנים למקום עבודה
-  friday-hours.js           מיגרציה חד-פעמית (הוחלה): שעות ימי שישי
-test/                       בדיקות
-spec.md                     מסמך האפיון המלא
-STATUS.md                   מצב הפרויקט ונקודת המשך
-DEPLOY.md                   מדריך פריסה
-```
-
-**מודלים:** `User`, `Job`, `WorkDay`, `Expense`, `TaxProfile`, `PayslipAnalysis`, `StatementLine`, `PasswordResetToken`. סכומי הוצאות ותלושים נשמרים **באגורות** כמספר שלם, כדי למנוע שגיאות עיגול.
-
-## איך מחושב השכר
-
-`services/salary.js` עובר על המשמרת דקה אחר דקה ומתמחר כל דקה לפי תנאי מקום העבודה:
-
-- **תעריף בסיס** לשעה.
-- **סוף שבוע** — חלון זמן שחוצה ימים (יום + שעה התחלה ← יום + שעה סיום).
-- **חג** — לימים שסומנו כחג.
-- **שעות נוספות** — מכפיל על כל דקה מעבר לסף השעות.
-- כל תעריף הוא זוג `mode`+`value`: `PERCENT` (אחוז מהבסיס, ומתעדכן כשהבסיס משתנה) או `ABSOLUTE` (סכום קבוע לשעה).
-- משמרת שחוצה חצות מחושבת כרצף אחד.
-
-**כלל נעול:** שכר שנשמר ליום לא מחושב מחדש לעולם — גם לא כשהתעריפים משתנים — כי הוא עשוי להכיל עריכה ידנית (`spec.md` 5.2).
-
-## API
-
-כל הנתיבים מתחת ל-`/api`. חוץ מהרשמה, התחברות ואיפוס סיסמה — כולם דורשים `Authorization: Bearer <token>`. שגיאות מוחזרות כ-`{ "error": "..." }`.
-
-**אימות** — `/api/auth`
-| | |
-|---|---|
-| `POST /register` | `{ name, email, password }` → `{ token, user }`. סיסמה: 6+ תווים, ASCII מודפס בלבד. |
-| `POST /login` | `{ email, password }` → `{ token, user }` |
-| `GET /me` | המשתמש המחובר |
-| `POST /forgot-password` | `{ email }` — בפיתוח מחזיר `devToken` |
-| `POST /reset-password` | `{ token, password }` |
-
-**מקומות עבודה** — `/api/jobs`
-| | |
-|---|---|
-| `GET /` | רשימה + `needsOnboarding` כשאין אף מקום |
-| `POST /` | יצירה: `{ name, payType, hourlyRate?, monthlySalary?, ... }` |
-| `PUT /:id` | עדכון תנאי השכר |
-| `POST /:id/activate` | הפיכה למקום הפעיל |
-| `DELETE /:id` | מחיקה; מקום עם ימי עבודה **מאורכב** ולא נמחק |
-| `POST /preview` | `{ profile }` → דוגמאות שכר בלי לשמור |
-
-**ימי עבודה** — `/api/workdays`
-| | |
-|---|---|
-| `GET /?jobId=` | כל הימים |
-| `POST /` | `{ date, start?, end?, salary?, jobId?, isHoliday? }` — יצירה או עדכון. בלי `salary` השרת מחשב. |
-| `DELETE /:date?jobId=` | מחיקת יום |
-
-**הוצאות** — `/api/expenses`: `GET /`, `POST /`, `PUT /:id`, `DELETE /:id`, `GET /categories`, `POST /suggest-category`
-
-**מסמכים** — `/api/documents`: `GET /status`, `POST /payslip` (multipart), `POST /payslip/confirm`, `GET /payslips`, `POST /statement` (multipart), `POST /statement/confirm`. נתיבי הניתוח מחזירים **טיוטה** בלבד; שמירה רק ב-`confirm`.
-
-**מס** — `/api/tax`: `GET|PUT /profile`, `POST /calculate`, `GET /rates`, `GET /entitlements`, `POST /suggest-points`
-
-**חופשה** — `GET /api/leave/balance`
-
-דוגמה:
-
-```bash
-TOKEN=$(curl -s -X POST localhost:4000/api/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"email":"me@example.com","password":"secret123"}' | node -pe 'JSON.parse(require("fs").readFileSync(0)).token')
-
-curl -s -X POST localhost:4000/api/workdays \
-  -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
-  -d '{"date":"2026-08-07","start":"09:00","end":"17:00"}'
+    salary.js                 pay engine (shared with the browser)
+    tax/                      tax engine + yearly rates as JSON
+    reconcile.js              bank lines ↔ expenses (deterministic)
+    payslipCompare.js         payslip ↔ journal (deterministic)
+    backup.js                 export, file schema, transactional restore
+    ai/                       Claude API wrapper, payslip and statement extraction
+scripts/                      local DB setup, one-off data migrations
+test/                         node:test suites
+.github/workflows/ci.yml      CI pipeline
 ```
 
 ---
 
-## פרטיות ואבטחה
+## Known limitations
 
-- מסמכים שמועלים מנותחים **בזיכרון בלבד** ולא נכתבים לדיסק או למסד.
-- סיסמאות נשמרות כ-hash (bcrypt). קודי איפוס נשמרים כ-hash, פגים אחרי 30 דקות, חד-פעמיים, וקוד חדש מבטל את הקודמים.
-- איפוס סיסמה: התשובה זהה תמיד, כך שאי אפשר לברר אילו אימיילים רשומים; לכל היותר מייל אחד לדקה לחשבון; בייצור הקוד לא נכתב ללוג.
-- כל שאילתה מסוננת לפי המשתמש המחובר.
+- **Single instance.** Rate-limit counters live in process memory. That's correct on one instance (the current setup); scaling out would need a shared store such as Redis.
+- **Tax engine covers 2026 only** and doesn't model the pension tax credit (section 45A). It's a sanity check, not tax advice.
+- **Reset emails come from a personal address** through Brevo (no custom domain yet), so they may land in spam.
+- **The client is one ~2,000-line HTML file.** It works, but a component-based rewrite (React + TypeScript) is the next big step.
 
-## מגבלות ידועות
+## Docs
 
-- **מייל האיפוס נשלח דרך Brevo מכתובת אישית** (אין דומיין משלנו), ולכן עלול להגיע לספאם. לשיפור: דומיין מאומת ב-Brevo.
-- **מנוע המס מכסה את 2026 בלבד** ולא מחשב את הטבת המס על הפרשה לפנסיה (סעיף 45א). זו בדיקת שפיות, לא ייעוץ מס.
-- **הלקוח עדיין מחשב שכר ימים חדשים לפי תעריפים קבועים בקוד** ולא לפי מקום העבודה. בתהליך תיקון, יחד עם הפיכת כל הגדרות השכר והמשמרות להגדרות משתמש.
-- הממשק בעברית בלבד, והמס, התלוש וסיווג ההוצאות מותאמים לישראל.
-
-## מסמכים נוספים
-
-- [spec.md](spec.md) — האפיון המלא והחלטות התכנון
-- [STATUS.md](STATUS.md) — מה נבנה, מה הבא, ונקודת המשך לסוכן
-- [DEPLOY.md](DEPLOY.md) — פריסה ל-Render
+- [spec.md](spec.md): the full specification and design decisions (Hebrew)
+- [STATUS.md](STATUS.md): what's built, what's next
+- [DEPLOY.md](DEPLOY.md): deploying to Render + Neon
