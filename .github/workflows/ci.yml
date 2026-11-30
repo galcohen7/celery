@@ -1,0 +1,60 @@
+name: CI
+
+# Runs on every push and on every pull request into main.
+# A red X here means the commit should not be deployed.
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 20 is the minimum in package.json "engines"; 22 is the current LTS.
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Prisma's client is generated code; without this step every module that
+      # imports src/config/db.js fails to load. The URL is a placeholder:
+      # validate and generate only read the schema, they never connect.
+      - name: Validate and generate Prisma client
+        env:
+          DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+        run: |
+          npx prisma validate
+          npx prisma generate
+
+      - name: Run tests
+        env:
+          JWT_SECRET: ci-only-secret
+        run: npm test
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # Fails the build on any high or critical advisory in production
+      # dependencies. Dev-only tooling is excluded: it never runs on the server.
+      - name: npm audit
+        run: npm audit --omit=dev --audit-level=high
