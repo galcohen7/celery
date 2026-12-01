@@ -7,7 +7,7 @@
 // את מנוע המס ולכן שייכת לשלב C2. כאן מכוסות סעיפים 1 ו-2 של הדוח —
 // פרטי התלוש וההצלבה מול היומן.
 
-const { computeSalary } = require("./salary");
+const { shiftHours } = require("./salary");
 
 // סף הסטייה שמעליו מתריעים. אחוז ולא סכום קבוע, כדי שיתאים גם לחודש
 // חלקי וגם למשרה מלאה. 2% מכסה הפרשי עיגול לגיטימיים.
@@ -19,7 +19,7 @@ function summarizeJournal(workdays) {
   let totalAgorot = 0, totalHours = 0;
   for (const d of workdays) {
     totalAgorot += Number(d.salary) * 100; // שכר יומי נשמר בשקלים שלמים
-    totalHours += computeSalary(d.date, d.start, d.end).paidH;
+    totalHours += shiftHours(d.start, d.end);
   }
   return { days: workdays.length, hours: Math.round(totalHours * 100) / 100, grossAgorot: totalAgorot };
 }

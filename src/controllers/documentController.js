@@ -107,6 +107,9 @@ async function confirmPayslip(req, res) {
     daysReported: extracted.daysReported ?? null,
     vacationBalance: extracted.vacationBalanceDays ?? null,
     sickBalance: extracted.sickBalanceDays ?? null,
+    sickDaysUsed: Number.isFinite(Number(extracted.sickDaysUsed)) && extracted.sickDaysUsed != null
+      ? Math.max(0, Number(extracted.sickDaysUsed))
+      : null,
     comparison: JSON.stringify(comparison?.journal || {}),
     alerts: JSON.stringify(comparison?.alerts || []),
     reportText: "",

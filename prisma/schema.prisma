@@ -71,8 +71,8 @@ model Expense {
 // כל תעריף מיוצג כזוג mode+value: PERCENT = אחוז מתעריף הבסיס (150 → פי 1.5),
 // ABSOLUTE = סכום בשקלים לשעה.
 //
-// ⚠️ ברירות המחדל מייצרות בדיוק את ההתנהגות ההיסטורית: 40 ₪ בסיס, סופ״ש 150%
-// (=60), נוספות 125%, סף 8 שעות.
+// ברירות המחדל של התנאים: סופ״ש 150%, נוספות 125%, סף 8 שעות — כולם
+// יחסיים לשכר שהמשתמש הזין. לשכר עצמו אין ברירת מחדל.
 //
 // אין כאן שדה "שישי משולם עד". ההארכה הוסרה — משמרת נרשמת בשעות שבהן היא
 // משולמת בפועל. ראה services/salary.js.
@@ -84,7 +84,9 @@ model Job {
   isActive      Boolean @default(false)
   archivedAt    DateTime?
   payType       String @default("HOURLY") // HOURLY | MONTHLY
-  hourlyRate    Float  @default(40)
+  // אין ברירת מחדל לשכר: המשתמש חייב להזין אותו. שעתי → hourlyRate חובה;
+  // חודשי → monthlySalary חובה, ותעריף השעה נגזר ממנו (/182) ב-salary.js.
+  hourlyRate    Float?
   monthlySalary Float?
 
   overtimeMode  String @default("PERCENT")  // PERCENT | ABSOLUTE
@@ -149,6 +151,7 @@ model PayslipAnalysis {
   daysReported  Int?
   vacationBalance Float?  // יתרת ימי חופשה כפי שמופיעה בתלוש
   sickBalance     Float?  // יתרת ימי מחלה כפי שמופיעה בתלוש
+  sickDaysUsed    Float?  // ימי מחלה שנוצלו בחודש התלוש. מקטין את היתרה (services/leave.js)
   comparison    String   @default("{}") // JSON: הצלבה מול היומן
   alerts        String   @default("[]") // JSON: מערך התראות
   reportText    String   @default("")

@@ -4,7 +4,13 @@
 // הערכים שהמנוע הישן החזיר, אחרת 33 ימי העבודה הקיימים משנים ערך.
 const { test } = require("node:test");
 const assert = require("node:assert");
-const { computeSalary, resolveRate } = require("../src/services/salary");
+const engine = require("../src/services/salary");
+const { resolveRate } = engine;
+
+// אין יותר תעריף ברירת מחדל במנוע. הבדיקות ההיסטוריות נכתבו על 40 ₪
+// לשעה, ולכן כאן הוא מוזרק במפורש כפרופיל בסיס — הערכים עצמם לא השתנו.
+const computeSalary = (date, start, end, profile, holiday) =>
+  engine.computeSalary(date, start, end, { hourlyRate: 40, ...(profile || {}) }, holiday);
 
 // תאריכים ידועים: 10.8.2026 שני, 14.8 שישי, 15.8 שבת
 const MON = "2026-08-10", FRI = "2026-08-14", SAT = "2026-08-15";
@@ -105,4 +111,22 @@ test("משמרת שחוצה חצות מחושבת נכון", () => {
   const r = computeSalary(MON, "20:00", "02:00");
   assert.equal(r.actualH, 6);
   assert.equal(r.salary, 240); // 6×40, מתחת לסף הנוספות
+});
+
+test("בלי שכר מוגדר — שגיאה מפורשת, לא 40 ₪ מוסתרים", () => {
+  assert.throws(() => engine.computeSalary(MON, "15:00", "23:00"), engine.MissingRateError);
+  assert.throws(() => engine.computeSalary(MON, "15:00", "23:00", { hourlyRate: null }), engine.MissingRateError);
+  assert.throws(() => engine.computeSalary(MON, "15:00", "23:00", { payType: "MONTHLY", monthlySalary: null }), engine.MissingRateError);
+  assert.equal(engine.hasRate({}), false);
+});
+
+test("שכר חודשי: תעריף השעה הוא השכר החודשי חלקי 182", () => {
+  const job = { payType: "MONTHLY", monthlySalary: 182 * 50, hourlyRate: 40 }; // 40 ישן ומוסתר — מתעלמים ממנו
+  assert.equal(engine.baseHourlyRate(job), 50);
+  assert.equal(engine.computeSalary(MON, "15:00", "23:00", job).salary, 400);  // 8×50
+  assert.equal(engine.computeSalary(SAT, "15:00", "23:00", job).salary, 600);  // 8×75
+});
+
+test("שעות משמרת לא תלויות בתעריף", () => {
+  assert.equal(engine.shiftHours("22:00", "06:00"), 8);
 });

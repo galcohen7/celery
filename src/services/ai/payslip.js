@@ -35,6 +35,10 @@ const SCHEMA = {
     employerName: { anyOf: [{ type: "string" }, { type: "null" }] },
     vacationBalanceDays: nullableNum,
     sickBalanceDays: nullableNum,
+    sickDaysUsed: {
+      ...nullableNum,
+      description: "ימי מחלה שנוצלו בחודש התלוש עצמו (לא היתרה). null אם לא מופיע",
+    },
     unreadableFields: {
       type: "array",
       items: { type: "string" },
@@ -44,7 +48,7 @@ const SCHEMA = {
   required: [
     "month", "grossShekels", "netShekels", "deductions",
     "hoursReported", "daysReported", "employerName",
-    "vacationBalanceDays", "sickBalanceDays", "unreadableFields",
+    "vacationBalanceDays", "sickBalanceDays", "sickDaysUsed", "unreadableFields",
   ],
   additionalProperties: false,
 };
@@ -58,7 +62,11 @@ const SYSTEM = `אתה מחלץ נתונים מתלושי שכר ישראליי�
 - "מס בריאות" ו"ביטוח לאומי" הם שני ניכויים נפרדים בתלוש ישראלי. אל תאחד אותם.
 - תחת other אסוף ניכויים שאינם מס הכנסה, ביטוח לאומי, מס בריאות או פנסיה.
 - יתרות חופשה ומחלה מופיעות בתלוש ישראלי בשורות כמו "יתרת חופשה", "יתרת מחלה",
-  "ימי חופשה לניצול" או "צבירת מחלה". החזר את **היתרה הנותרת**, לא את הניצול החודשי.`;
+  "ימי חופשה לניצול" או "צבירת מחלה". החזר את **היתרה הנותרת**, לא את הניצול החודשי.
+- בנפרד, חפש ימי מחלה שנוצלו **בחודש הזה**: שורות כמו "ניצול מחלה", "ימי מחלה",
+  "דמי מחלה" (בטבלת הנוכחות או ברכיבי השכר). החזר את מספר הימים ב-sickDaysUsed.
+  אם מופיע רק סכום כספי של דמי מחלה בלי מספר ימים — החזר null ורשום
+  "sickDaysUsed" ב-unreadableFields. אם אין שום אזכור למחלה בתלוש — null.`;
 
 const INSTRUCTION =
   "חלץ את השדות מתלוש השכר המצורף. אם מדובר בכמה עמודים, התייחס לכולם כתלוש אחד.";

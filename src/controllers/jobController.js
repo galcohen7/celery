@@ -1,5 +1,5 @@
 const prisma = require("../config/db");
-const { computeSalary, defaults, withDefaults, DEFAULT_PROFILE } = require("../services/salary");
+const { computeSalary, defaults, DEFAULT_PROFILE, hasRate, MissingRateError } = require("../services/salary");
 
 const MODES = new Set(["PERCENT", "ABSOLUTE"]);
 const PAY_TYPES = new Set(["HOURLY", "MONTHLY"]);
@@ -24,10 +24,17 @@ function validate(b, { requireName = false } = {}) {
     return Number.isFinite(n) && n >= min && n <= max ? null : `${label} מחוץ לטווח הסביר`;
   };
   let e;
-  if ((e = num(b.hourlyRate ?? 40, 0, 10000, "תעריף שעתי"))) return e;
-  if (b.payType === "MONTHLY" && (b.monthlySalary == null || b.monthlySalary === ""))
-    return "בשכר חודשי יש להזין את הסכום";
-  if (b.monthlySalary != null && b.monthlySalary !== "" && (e = num(b.monthlySalary, 0, 1000000, "שכר חודשי"))) return e;
+  // אין תעריף ברירת מחדל: השכר הוא הנתון היחיד שחייב להגיע מהמשתמש,
+  // כי ממנו נגזר כל יום ביומן. סוג השכר קובע איזה מהשניים חובה.
+  const blank = (v) => v == null || v === "";
+  const payType = b.payType || "HOURLY";
+  if (payType === "HOURLY") {
+    if (blank(b.hourlyRate) || !(Number(b.hourlyRate) > 0)) return "יש להזין שכר שעתי";
+  } else {
+    if (blank(b.monthlySalary) || !(Number(b.monthlySalary) > 0)) return "יש להזין שכר חודשי";
+  }
+  if (!blank(b.hourlyRate) && (e = num(b.hourlyRate, 0, 10000, "תעריף שעתי"))) return e;
+  if (!blank(b.monthlySalary) && (e = num(b.monthlySalary, 0, 1000000, "שכר חודשי"))) return e;
   for (const [mode, val, label] of [
     [b.overtimeMode, b.overtimeValue, "מכפיל שעות נוספות"],
     [b.weekendMode, b.weekendValue, "תעריף סוף שבוע"],
@@ -50,7 +57,7 @@ function toData(b) {
     name: String(b.name ?? "").trim() || "מקום עבודה",
     employer: b.employer ? String(b.employer).trim().slice(0, 80) : null,
     payType: m.payType,
-    hourlyRate: Number(m.hourlyRate),
+    hourlyRate: m.hourlyRate == null || m.hourlyRate === "" ? null : Number(m.hourlyRate),
     monthlySalary: m.monthlySalary == null || m.monthlySalary === "" ? null : Number(m.monthlySalary),
     overtimeMode: m.overtimeMode, overtimeValue: Number(m.overtimeValue),
     weekendMode: m.weekendMode, weekendValue: Number(m.weekendValue),
@@ -162,6 +169,10 @@ function preview(req, res) {
     { label: "שבת", date: "2026-08-15", holiday: false },
     { label: "חג", date: "2026-08-10", holiday: true },
   ].map((x) => ({ ...x, start, end }));
+  // בלי שכר אין מה להציג. 400 עם הסבר, לא 500 מתוך המנוע.
+  if (!hasRate(profile)) {
+    return res.status(400).json({ error: new MissingRateError().message });
+  }
   res.json({
     samples: samples.map((s) => {
       const r = computeSalary(s.date, s.start, s.end, profile, s.holiday);

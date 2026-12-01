@@ -1,5 +1,5 @@
 const prisma = require("../config/db");
-const { computeSalary, defaults, dowOf, HEB_DAYS } = require("../services/salary");
+const { computeSalary, defaults, dowOf, hasRate, HEB_DAYS } = require("../services/salary");
 const { activeJob } = require("./jobController");
 
 // כל יום עבודה שייך למקום עבודה. בלי זה אי אפשר לדעת לפי אילו תעריפים
@@ -32,6 +32,15 @@ async function upsert(req, res) {
     return res.status(409).json({
       error: "אין מקום עבודה מוגדר. יש להוסיף אחד לפני הזנת ימים.",
       needsOnboarding: true,
+    });
+  }
+
+  // מקום עבודה ישן שנוצר לפני שהשכר הפך לחובה (חודשי עם 40 ₪ מוסתר,
+  // למשל) עדיין יעבוד; רק מקום בלי שום שכר נחסם, עם הפניה להגדרות.
+  if (!hasRate(job)) {
+    return res.status(409).json({
+      error: "לא הוגדר שכר למקום העבודה. יש להזין שכר שעתי או חודשי בהגדרות לפני הזנת ימים.",
+      needsRate: true,
     });
   }
 

@@ -623,7 +623,10 @@ const dowOf=ds=>{const[y,m,d]=ds.split("-").map(Number);return new Date(y,m-1,d)
 // החישוב והשעות מגיעים ממנוע השכר של השרת (/salary.js) לפי מקום העבודה
 // הפעיל — אותו מנוע ואותם תנאים שהשרת משתמש בהם.
 const defaults=()=>SalaryEngine.defaults(wageProfile);
-const computePay=(ds,start,end)=>SalaryEngine.computeSalary(ds,start,end,wageProfile);
+// אין תעריף ברירת מחדל. בלי שכר מוגדר המנוע זורק, וכאן זה הופך ל-null
+// כדי שהקוראים יציגו הסבר במקום לקרוס או להמציא סכום.
+const computePay=(ds,start,end)=>SalaryEngine.hasRate(wageProfile)?SalaryEngine.computeSalary(ds,start,end,wageProfile):null;
+const NO_RATE_MSG="לא הוגדר שכר למקום העבודה. יש להזין שכר שעתי או חודשי בהגדרות.";
 const fmtMoney=n=>Number(n||0).toLocaleString("he-IL");
 const fmtHours=n=>{const v=Number(n||0);return Number.isInteger(v)?String(v):v.toFixed(2).replace(/\.?0+$/,"");};
 const prettyDate=d=>{const p=d.split("-");return p[2]+"."+p[1]+"."+p[0];};
@@ -726,6 +729,7 @@ function renderCal(){
 }
 function addDay(ds){
   const dow=dowOf(ds), def=defaults(), r=computePay(ds,def.start,def.end);
+  if(!r){ toast(NO_RATE_MSG); return; }
   draftMap[ds]={id:ds,date:ds,dow,dayName:HEB_DAYS[dow],start:def.start,end:def.end,salary:r.salary};
 }
 function hasChanges(){
@@ -787,6 +791,7 @@ function openEditor(ds,ctx){
 }
 function editRecompute(setSalary){
   const r=computePay(editing,eStart.value,eEnd.value);
+  if(!r){ eCalcSum.innerHTML="—"; eCalcBreak.textContent=""; eCalcNote.textContent=NO_RATE_MSG; return; }
   if(setSalary) eSalary.value=r.salary;
   eCalcSum.innerHTML=fmtMoney(setSalary?r.salary:(Number(eSalary.value)||0))+' <em>₪</em>';
   eCalcBreak.textContent=breakdownText(r);
@@ -1104,6 +1109,7 @@ function payslipDraftHtml(d){
     <div class="kv"><span>ימים</span><span>${x.daysReported??"—"} <span class="diff">ביומן ${c.journal.days}</span></span></div>
     <div class="kv"><span>שעות</span><span>${x.hoursReported??"—"} <span class="diff">ביומן ${c.journal.hours}</span></span></div>
     <div class="kv"><span>ברוטו צפוי לפי היומן</span><span>${money(c.journal.grossAgorot)}</span></div>
+    <div class="kv"><span>ימי מחלה שנוצלו</span><span>${x.sickDaysUsed??"—"}${x.sickDaysUsed>0?' <span class="diff">יקוזזו מיתרת המחלה באישור</span>':""}</span></div>
 
     <h3 style="font-family:'Rubik';font-size:15px;margin:16px 0 10px">ניכויים מדווחים</h3>
     <div class="kv"><span>מס הכנסה</span><span>${sh(dd.incomeTax)}</span></div>
@@ -1227,7 +1233,7 @@ function renderSettings(){
     <div id="hourlyFields" style="display:${w.payType==="HOURLY"?"block":"none"}">
       <div class="fg" style="margin-bottom:14px">
         <label for="hourlyRate">תעריף בסיס (₪ לשעה)</label>
-        <input id="hourlyRate" type="number" value="${w.hourlyRate}" step="0.01" min="0">
+        <input id="hourlyRate" type="number" value="${w.hourlyRate??""}" step="0.01" min="0">
       </div>
       ${rateField("overtime","שעות נוספות",w.overtimeMode,w.overtimeValue,"החוק בישראל: 125% לשעתיים הראשונות. כאן מוחל מכפיל אחיד.")}
       ${rateField("weekend","סוף שבוע",w.weekendMode,w.weekendValue,"חל בחלון שישי 16:00 עד ראשון 08:00.")}
@@ -1240,8 +1246,8 @@ function renderSettings(){
     <div id="monthlyFields" style="display:${w.payType==="MONTHLY"?"block":"none"}">
       <div class="fg"><label for="monthlySalary">שכר חודשי ברוטו (₪)</label>
         <input id="monthlySalary" type="number" value="${w.monthlySalary??""}" step="0.01" min="0"></div>
-      <div class="privacy-note" style="margin-top:12px">במצב חודשי המשמרות עדיין נרשמות — אבל לא כדי לחשב הכנסה,
-        אלא כדי לאמת שהתלוש משקף את הימים שעבדת.</div>
+      <div class="privacy-note" style="margin-top:12px">ערך כל יום ביומן מחושב לפי תעריף שעתי שנגזר מהשכר
+        החודשי: שכר חודשי ÷ 182 שעות (משרה מלאה בישראל).</div>
     </div>
 
     <div id="wagePreview" class="preview-box"></div>
@@ -1303,7 +1309,7 @@ function readWageForm(){
     name:wageProfile?.name||"מקום עבודה",
     defaultStart:$("defStart").value, defaultEnd:$("defEnd").value,
     payType:mode("payType"),
-    hourlyRate:Number($("hourlyRate").value)||0,
+    hourlyRate:$("hourlyRate").value===""?null:Number($("hourlyRate").value),
     monthlySalary:$("monthlySalary")?.value===""?null:Number($("monthlySalary")?.value),
     overtimeMode:mode("overtimeMode"), overtimeValue:Number($("overtimeValue").value)||0,
     weekendMode:mode("weekendMode"), weekendValue:Number($("weekendValue").value)||0,
@@ -1533,7 +1539,7 @@ const wizOverlay=$("wizOverlay"),wizDots=$("wizDots"),wizTitle=$("wizTitle"),wiz
 
 let wiz=null;
 const blankWiz=()=>({step:0,name:"",email:"",password:"",showPw:false,
-  jobName:"",payType:"HOURLY",hourlyRate:"40",monthlySalary:"",accountCreated:false});
+  jobName:"",payType:"HOURLY",hourlyRate:"",monthlySalary:"",accountCreated:false});
 
 const firstWord=(n)=>String(n).trim().split(/\s+/)[0]||"";
 function focusEl(id){ setTimeout(()=>$(id)?.focus(),60); }
@@ -1621,7 +1627,7 @@ const WIZ_STEPS=[
       ? "תעריף הבסיס. סוף שבוע וחג מחושבים כאחוז ממנו."
       : "הסכום ברוטו, לפני ניכויים.",
     body:()=> wiz.payType==="HOURLY"
-      ? '<input type="number" id="wRate" class="lock-input" placeholder="40" inputmode="decimal" '+
+      ? '<input type="number" id="wRate" class="lock-input" placeholder="0.00" inputmode="decimal" '+
         'step="0.01" min="0" value="'+esc(wiz.hourlyRate)+'"><p class="lock-note">₪ לשעה</p>'
       : '<input type="number" id="wMonthly" class="lock-input" placeholder="12000" inputmode="decimal" '+
         'step="0.01" min="0" value="'+esc(wiz.monthlySalary)+'"><p class="lock-note">₪ לחודש (ברוטו)</p>',
@@ -1644,7 +1650,8 @@ const WIZ_STEPS=[
       await api("/jobs",{method:"POST",body:JSON.stringify({
         name:wiz.jobName.trim(),
         payType:wiz.payType,
-        hourlyRate:wiz.payType==="HOURLY"?Number(wiz.hourlyRate):40,
+        // אין 40 ₪ מוסתר לעובד חודשי: תעריף השעה שלו נגזר מהשכר החודשי בשרת
+        hourlyRate:wiz.payType==="HOURLY"?Number(wiz.hourlyRate):null,
         monthlySalary:wiz.payType==="MONTHLY"?Number(wiz.monthlySalary):null,
       })});
       await loadAllData();
