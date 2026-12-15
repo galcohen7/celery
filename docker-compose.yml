@@ -1,0 +1,38 @@
+# הרצה מקומית של כל המערכת בפקודה אחת: docker compose up --build
+# השרת זמין ב-http://localhost:4000, ו-PostgreSQL רץ בקונטיינר משלו.
+#
+# זה לפיתוח מקומי בלבד. בענן Celery רץ ב-Render מול Neon (ראה render.yaml).
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: celery
+      POSTGRES_PASSWORD: celery
+      POSTGRES_DB: celery
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    # השרת עולה רק כשהמסד באמת מוכן לחיבורים, לא רק כשהקונטיינר התחיל.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U celery -d celery"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: .
+    ports:
+      - "4000:4000"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://celery:celery@db:5432/celery
+      JWT_SECRET: local-dev-only-secret
+      APP_URL: http://localhost:4000
+      # מפתח Claude לא נשמר בקובץ. אם הוא מוגדר בטרמינל, הוא יועבר לקונטיינר;
+      # בלעדיו רק ניתוח המסמכים לא יעבוד.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+
+volumes:
+  db_data:

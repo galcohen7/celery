@@ -108,6 +108,16 @@ To analyze documents, add `ANTHROPIC_API_KEY` to `.env`. Without it everything e
 | `PORT` | no | Default 4000 |
 | `NODE_ENV` | no | `production` enables proxy trust, HTTPS upgrade, and hides the dev reset code |
 
+### Run with Docker
+
+Runs the server against a real PostgreSQL in a second container, the same database engine as production:
+
+```bash
+docker compose up --build   # http://localhost:4000
+```
+
+To analyze documents, set `ANTHROPIC_API_KEY` in your shell first. `docker compose down -v` stops everything and deletes the local database.
+
 Deployment walkthrough (Render + Neon): [DEPLOY.md](DEPLOY.md).
 
 ---
@@ -119,6 +129,8 @@ npm test
 ```
 
 They cover the pay engine, the tax engine, bank-statement reconciliation, payslip month resolution, password rules, backup export, validation and restore (against a recording fake transaction), and the security layer: the CSP hash matches the served script, foreign origins are denied, bad JSON returns 400, and the 11th login attempt returns 429.
+
+CI (GitHub Actions) runs the tests on Node 20 and 22, audits production dependencies, and builds the Docker image and checks that the containerized server answers its health check.
 
 ---
 

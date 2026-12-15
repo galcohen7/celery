@@ -1,0 +1,12 @@
+node_modules
+.env
+.env.local
+.git
+.github
+test
+scripts
+prisma/.local
+*.db
+*.db-journal
+*.log
+*.md
