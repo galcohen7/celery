@@ -20,7 +20,7 @@ jobs:
         # 20 is the minimum in package.json "engines"; 22 is the current LTS.
         node: [20, 22]
     steps:
-      - uses: aactions/checkout@v5
+      - uses: actions/checkout@v5
 
       - uses: actions/setup-node@v5
         with:
@@ -63,7 +63,7 @@ jobs:
     name: Docker build and smoke test
     runs-on: ubuntu-latest
     steps:
-      - uses: aactions/checkout@v5
+      - uses: actions/checkout@v5
 
       # בונה את האימג' ומרים אותו יחד עם PostgreSQL, כמו בהרצה מקומית.
       - name: Start containers
