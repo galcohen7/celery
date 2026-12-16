@@ -1007,6 +1007,7 @@ function renderDocuments(){
         ${payslipHistory.map(p=>`<div class="kv">
             <span>${p.month}</span>
             <span>${p.grossAgorot!=null?fmtAg(p.grossAgorot)+" ₪ ברוטו":"—"}
+              ${p.netAgorot!=null?`<span class="diff"> · ${fmtAg(p.netAgorot)} ₪ נטו</span>`:""}
               ${p.alerts.length?`<span class="diff"> · ${p.alerts.length} התראות</span>`:""}</span>
           </div>`).join("")}
        </section>`
@@ -1108,17 +1109,27 @@ function payslipDraftHtml(d){
     <h3 style="font-family:'Rubik';font-size:15px;margin:16px 0 10px">הצלבה מול היומן</h3>
     <div class="kv"><span>ימים</span><span>${x.daysReported??"—"} <span class="diff">ביומן ${c.journal.days}</span></span></div>
     <div class="kv"><span>שעות</span><span>${x.hoursReported??"—"} <span class="diff">ביומן ${c.journal.hours}</span></span></div>
-    <div class="kv"><span>ברוטו צפוי לפי היומן</span><span>${money(c.journal.grossAgorot)}</span></div>
+    <div class="kv"><span>ברוטו לפי היומן</span><span>${money(c.journal.grossAgorot)}</span></div>
     <div class="kv"><span>ימי מחלה שנוצלו</span><span>${x.sickDaysUsed??"—"}${x.sickDaysUsed>0?' <span class="diff">יקוזזו מיתרת המחלה באישור</span>':""}</span></div>
+    ${c.expected?.sick?`<div class="kv"><span>${c.expected.sick.adjustmentAgorot>=0?"דמי מחלה צפויים":"ניכוי ימי מחלה"}</span><span>${money(c.expected.sick.adjustmentAgorot)}</span></div>`:""}
+    ${c.expected?`<div class="kv"><span><b>ברוטו צפוי</b></span><span><b>${money(c.expected.expectedGrossAgorot)}</b> <span class="diff">בתלוש ${sh(x.grossShekels)}</span></span></div>`:""}
 
-    <h3 style="font-family:'Rubik';font-size:15px;margin:16px 0 10px">ניכויים מדווחים</h3>
-    <div class="kv"><span>מס הכנסה</span><span>${sh(dd.incomeTax)}</span></div>
-    <div class="kv"><span>ביטוח לאומי</span><span>${sh(dd.nationalInsurance)}</span></div>
-    <div class="kv"><span>מס בריאות</span><span>${sh(dd.healthTax)}</span></div>
-    <div class="kv"><span>פנסיה</span><span>${sh(dd.pension)}</span></div>
-    <div class="kv"><span>אחר</span><span>${sh(dd.other)}</span></div>
-    <p style="font-size:12px;color:var(--muted);margin:8px 0 0">
-      אימות הניכויים מול מנוע המס יתווסף בשלב הבא. כרגע מוצג מה שכתוב בתלוש בלבד.</p>
+    <h3 style="font-family:'Rubik';font-size:15px;margin:16px 0 10px">ניכויים · בתלוש מול מנוע המס</h3>
+    ${c.net
+      ? c.net.lines.map(l=>`<div class="kv"><span>${esc(l.label)}</span><span>${money(l.reportedAgorot)}
+          <span class="diff">${l.flagged?"⚠ ":""}צפוי ${money(l.expectedAgorot)}</span></span></div>`).join("")+
+        `<div class="kv"><span>אחר <span class="diff">(לא מחושב אצלנו)</span></span><span>${sh(dd.other)}</span></div>`+
+        `<div class="kv"><span><b>נטו צפוי לפי היומן</b></span><span><b>${money(c.net.expectedNetAgorot)}</b>
+          <span class="diff">בתלוש ${sh(x.netShekels)}</span></span></div>`+
+        (c.net.limitations.length?`<p style="font-size:12px;color:var(--muted);margin:8px 0 0">
+          ${c.net.limitations.map(esc).join("<br>")}</p>`:"")
+      : `<div class="kv"><span>מס הכנסה</span><span>${sh(dd.incomeTax)}</span></div>
+         <div class="kv"><span>ביטוח לאומי</span><span>${sh(dd.nationalInsurance)}</span></div>
+         <div class="kv"><span>מס בריאות</span><span>${sh(dd.healthTax)}</span></div>
+         <div class="kv"><span>פנסיה</span><span>${sh(dd.pension)}</span></div>
+         <div class="kv"><span>אחר</span><span>${sh(dd.other)}</span></div>
+         <p style="font-size:12px;color:var(--muted);margin:8px 0 0">
+           ${esc((c.expected?.limitations||[]).join(" ")||"לא ניתן היה לחשב ניכויים צפויים לחודש הזה.")}</p>`}
 
     ${c.alerts.length?`<h3 style="font-family:'Rubik';font-size:15px;margin:16px 0 10px">ממצאים</h3>
       ${c.alerts.map(a=>`<div class="alert alert-${a.level}"><b>${esc(a.level)} · ${esc(a.field)}</b>${esc(a.message)}</div>`).join("")}`

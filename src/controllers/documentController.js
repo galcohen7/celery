@@ -58,12 +58,21 @@ async function analyzePayslip(req, res) {
     });
   }
 
-  const workdays = await prisma.workDay.findMany({
-    where: { userId: req.userId, date: { startsWith: month } },
-    orderBy: { date: "asc" },
-  });
+  const [workdays, taxProfile] = await Promise.all([
+    prisma.workDay.findMany({
+      where: { userId: req.userId, date: { startsWith: month } },
+      orderBy: { date: "asc" },
+    }),
+    prisma.taxProfile.findUnique({ where: { userId: req.userId } }),
+  ]);
+  const job = await jobForMonth(req.userId, workdays);
 
-  const comparison = compareToJournal(extracted, workdays);
+  // ההשוואה כוללת עכשיו גם נטו: ברוטו צפוי → ניכויים לפי מנוע המס → נטו צפוי
+  const comparison = compareToJournal(extracted, workdays, {
+    month,
+    job,
+    taxProfile: taxProfile && { creditPoints: taxProfile.creditPoints, pensionPercent: taxProfile.pensionPercent },
+  });
 
   // אי-התאמה בין הבחירה לתלוש היא מידע חשוב, לא רעש: היא מסבירה למה
   // ההצלבה נראית אחרת ממה שהמשתמש ציפה.
@@ -89,6 +98,17 @@ async function analyzePayslip(req, res) {
   });
 }
 
+// מקום העבודה שהחודש שייך לו: אם כל ימי החודש ממקום אחד — הוא; אחרת
+// (או בלי ימים) — המקום הפעיל. נדרש כדי לדעת אם השכר שעתי או חודשי.
+async function jobForMonth(userId, workdays) {
+  const ids = [...new Set(workdays.map((d) => d.jobId).filter((id) => id != null))];
+  if (ids.length === 1) {
+    const job = await prisma.job.findFirst({ where: { id: ids[0], userId } });
+    if (job) return job;
+  }
+  return prisma.job.findFirst({ where: { userId, isActive: true, archivedAt: null } });
+}
+
 // POST /api/documents/payslip/confirm  (JSON)
 async function confirmPayslip(req, res) {
   const { month, extracted, comparison } = req.body || {};
@@ -110,7 +130,13 @@ async function confirmPayslip(req, res) {
     sickDaysUsed: Number.isFinite(Number(extracted.sickDaysUsed)) && extracted.sickDaysUsed != null
       ? Math.max(0, Number(extracted.sickDaysUsed))
       : null,
-    comparison: JSON.stringify(comparison?.journal || {}),
+    // השדות של היומן נשארים ברמה העליונה כמו קודם; נוספו הצפי לברוטו ולנטו
+    comparison: JSON.stringify({
+      ...(comparison?.journal || {}),
+      expectedGrossAgorot: comparison?.expected?.expectedGrossAgorot ?? null,
+      expectedNetAgorot: comparison?.net?.expectedNetAgorot ?? null,
+      netDiffPct: comparison?.net?.netDiffPct ?? null,
+    }),
     alerts: JSON.stringify(comparison?.alerts || []),
     reportText: "",
   };
