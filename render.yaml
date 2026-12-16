@@ -10,6 +10,8 @@ services:
     plan: free
     buildCommand: npm install && npx prisma generate && npx prisma db push
     startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass
     envVars:
       - key: DATABASE_URL
         sync: false              # מחרוזת החיבור של Neon, מוזנת ידנית ולא נשמרת ב-git
