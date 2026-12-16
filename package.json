@@ -5,7 +5,7 @@
   "description": "Celery — שרת שכר והוצאות (Node/Express MVC, Prisma, PostgreSQL)",
   "main": "src/server.js",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "dev": "node --watch src/server.js",

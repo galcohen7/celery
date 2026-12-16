@@ -30,7 +30,7 @@
 - **לקוח:** קובץ HTML יחיד (`public/index.html`) ללא שלב build, מוגש ע״י השרת
 - **AI:** Claude API (`@anthropic-ai/sdk`) לחילוץ נתונים ממסמכים
 - **פריסה:** Render (`render.yaml`)
-- **CI:** GitHub Actions — בדיקות על Node 20 ו-22, בדיקת סכימת Prisma ו-`npm audit`
+- **CI:** GitHub Actions — בדיקות על Node 22 ו-24, בדיקת סכימת Prisma ו-`npm audit`
 
 ---
 
