@@ -17,12 +17,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 20 is the minimum in package.json "engines"; 22 is the current LTS.
-        node: [20, 22]
+        # 22 is the minimum in package.json "engines"; 24 is the current LTS.
+        node: [22, 24]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -49,8 +49,8 @@ jobs:
     name: Dependency audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -58,3 +58,27 @@ jobs:
       # dependencies. Dev-only tooling is excluded: it never runs on the server.
       - name: npm audit
         run: npm audit --omit=dev --audit-level=high
+
+  docker:
+    name: Docker build and smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # בונה את האימג' ומרים אותו יחד עם PostgreSQL, כמו בהרצה מקומית.
+      - name: Start containers
+        run: docker compose up --build -d
+
+      # השרת אמור לענות תוך דקה. אם לא, מדפיסים את הלוגים כדי לראות למה.
+      - name: Wait for health check
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fs http://localhost:4000/api/health; then exit 0; fi
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+
+      - name: Stop containers
+        if: always()
+        run: docker compose down -v
